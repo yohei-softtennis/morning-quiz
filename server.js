@@ -1036,6 +1036,9 @@ const server = http.createServer(async (req, res) => {
         days: Object.keys(P.days).sort().slice(-14),
       });
     }
+    if (req.method === 'GET' && p === '/api/agent/export') {
+      return sendJson(res, 200, { ok: true, data });
+    }
 
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Not Found');
