@@ -1007,7 +1007,6 @@ const server = http.createServer(async (req, res) => {
 
     /* ---- 連携（イロ） ---- */
     if (p.startsWith('/api/agent/') && !isAgent(req)) return sendJson(res, 401, { ok: false, error: 'トークンが違います' });
-    if (req.method === 'GET' && p === '/api/agent/export') { return sendJson(res, 200, data); }
     if (req.method === 'POST' && p === '/api/agent/push/notify') {
       const body = await readBody(req);
       const wp = getWebPush();
