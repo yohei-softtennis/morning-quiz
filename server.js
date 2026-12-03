@@ -18,6 +18,7 @@ function blankData() {
     adminPasswordHash: null,      // scrypt$hex$salt 形式
     playerPassHash: null,         // あいことば（プレイヤー用：息子）
     player2PassHash: null,        // あいことば（娘用）
+    player3PassHash: null,        // あいことば（だいき用）
     profiles: null,               // プレイヤー別データ {son:{days,tests,testVariants}, daughter:{...}}
     agentTokenHash: null,         // 連携トークン（ハッシュで保存）
     playerTokens: [],             // プレイヤーのログイン済みトークン（ハッシュ）
@@ -52,10 +53,11 @@ loadData();
     };
   }
   if (!data.profiles.daughter) data.profiles.daughter = { days: {}, tests: {}, testVariants: {} };
-  ['son', 'daughter'].forEach((w) => { const pr = data.profiles[w]; pr.days = pr.days || {}; pr.tests = pr.tests || {}; pr.testVariants = pr.testVariants || {}; });
+  if (!data.profiles.daiki) data.profiles.daiki = { days: {}, tests: {}, testVariants: {} };
+  ['son', 'daughter', 'daiki'].forEach((w) => { const pr = data.profiles[w]; pr.days = pr.days || {}; pr.tests = pr.tests || {}; pr.testVariants = pr.testVariants || {}; });
   data.days = data.profiles.son.days; data.tests = data.profiles.son.tests; data.testVariants = data.profiles.son.testVariants;
 })();
-function prof(who) { return data.profiles[who === 'daughter' ? 'daughter' : 'son']; }
+function prof(who) { return data.profiles[who === 'daughter' || who === 'daiki' ? who : 'son']; }
 
 /* ---------------- プッシュ通知 ---------------- */
 let _wp = null;
@@ -158,6 +160,29 @@ function calcStreak(P) {
   if (!mainDone(dayOf(P, d))) d = addDays(d, -1); // 今日が未実施なら昨日から数える
   while (mainDone(dayOf(P, d))) { streak++; d = addDays(d, -1); }
   return streak;
+}
+/* ---------------- 対戦（なほ × だいき） ---------------- */
+const RIVAL_OF = { daughter: 'daiki', daiki: 'daughter' };
+const PLAYER_NAMES = { daughter: 'なほ', daiki: 'だいき' };
+function rivalInfo(who, date) {
+  const rWho = RIVAL_OF[who];
+  if (!rWho) return null;
+  const me = prof(who), rv = prof(rWho);
+  const pack = (P) => { const day = dayOf(P, date); return { score: mainScore(day) || { correct: 0, answered: 0, total: 0 }, done: mainDone(day), streak: calcStreak(P) }; };
+  let winsMe = 0, winsRv = 0, draws = 0, totalMe = 0, totalRv = 0;
+  const dates = new Set([...Object.keys(me.days || {}), ...Object.keys(rv.days || {})]);
+  dates.forEach((d) => {
+    const md = dayOf(me, d), rd = dayOf(rv, d);
+    const ms = mainScore(md), rs = mainScore(rd);
+    if (ms) totalMe += ms.correct;
+    if (rs) totalRv += rs.correct;
+    if (mainDone(md) && mainDone(rd)) {
+      if (ms.correct > rs.correct) winsMe++;
+      else if (rs.correct > ms.correct) winsRv++;
+      else draws++;
+    }
+  });
+  return { meName: PLAYER_NAMES[who], rvName: PLAYER_NAMES[rWho], me: pack(me), rv: pack(rv), wins: { me: winsMe, rv: winsRv, draws }, totals: { me: totalMe, rv: totalRv } };
 }
 function unitStats(P) {
   const stats = {}; // key: subject|unit -> {subject, unit, attempts, correct}
@@ -418,10 +443,18 @@ function renderHome(){
     if (S.extra.setsDone>0) h += '<p class="hint center">追加問題は '+S.extra.setsDone+' セット解きました</p>';
   } else {
     var answered = S.questions.filter(function(q){return q.answered;}).length;
-    h += '<p class="hint">'+(answered>0 ? ('途中まで解いています（'+answered+' / '+S.questions.length+' 問）') : '今日の入試レベル5問に挑戦しよう')+'</p>';
+    h += '<p class="hint">'+(answered>0 ? ('途中まで解いています（'+answered+' / '+S.questions.length+' 問）') : (S.who==='son' ? '今日の入試レベル5問に挑戦しよう' : '今日の5問に挑戦しよう'))+'</p>';
     h += '<p><button onclick="startMain()">'+(answered>0?'つづきから解く':'はじめる')+'</button></p>';
   }
   h += '</div>';
+  if (S.rival) {
+    var R = S.rival;
+    var rline = function(nm, x){ return esc(nm)+'：'+(x.done ? (x.score.correct+' / '+x.score.total+' 点') : (x.score.answered>0 ? '途中（'+x.score.answered+'問まで回答）' : 'まだ解いていない')); };
+    h += '<div class="card"><h2>⚔️ たいせん結果</h2>';
+    h += '<p>'+rline(R.meName, R.me)+'<br>'+rline(R.rvName, R.rv)+'</p>';
+    h += '<p class="hint">通算勝ち星：'+esc(R.meName)+' '+R.wins.me+'勝 ― '+esc(R.rvName)+' '+R.wins.rv+'勝（引き分け '+R.wins.draws+'）<br>連続記録：'+esc(R.meName)+' '+R.me.streak+'日 ／ '+esc(R.rvName)+' '+R.rv.streak+'日</p>';
+    h += '</div>';
+  }
   h += '<div class="card"><h2>リマインド通知</h2><p class="hint">夕方5時に、その日のクイズがまだ終わっていない日だけ、スマホにお知らせが届きます。</p><p><button class="sub" onclick="pushSetup()">通知を受け取る</button></p><p class="hint" id="pushmsg"></p></div>';
   if (S.test && (S.test.available || S.test.passed)) {
     h += '<div class="card"><h2>週末テスト</h2>';
@@ -650,8 +683,10 @@ function renderDash(){
     h += '<div class="card"><h2>設定</h2>';
     h += '<p class="hint">あいことば（お子さんがアプリを開くときに入力する言葉）。現在：'+(d.settings.playerPassSet?'設定済み':'未設定')+'</p>';
     h += '<input type="text" id="newpass" placeholder="新しいあいことば"><button class="sub" onclick="setPass()">あいことばを設定する</button>';
-    h += '<p class="hint" style="margin-top:14px">娘さんのあいことば（社会クイズ用）。現在：'+(d.settings.player2PassSet?'設定済み':'未設定')+'</p>';
-    h += '<input type="text" id="newpass2" placeholder="娘さんの新しいあいことば"><button class="sub" onclick="setPass2()">娘さんのあいことばを設定する</button>';
+    h += '<p class="hint" style="margin-top:14px">なほさんのあいことば。現在：'+(d.settings.player2PassSet?'設定済み':'未設定')+'</p>';
+    h += '<input type="text" id="newpass2" placeholder="なほさんの新しいあいことば"><button class="sub" onclick="setPass2()">なほさんのあいことばを設定する</button>';
+    h += '<p class="hint" style="margin-top:14px">だいきくんのあいことば（対戦用）。現在：'+(d.settings.player3PassSet?'設定済み':'未設定')+'</p>';
+    h += '<input type="text" id="newpass3" placeholder="だいきくんのあいことば"><button class="sub" onclick="setPass3()">だいきくんのあいことばを設定する</button>';
     h += '<p class="hint" style="margin-top:14px">イロ連携トークンを作り直す（古いトークンは使えなくなります）</p><button class="sub" onclick="regen()">トークンを再生成する</button>';
     h += '</div>';
     app.innerHTML = h;
@@ -670,6 +705,14 @@ function setPass2(){
   if (!p) return;
   api('/api/admin/settings', {method:'POST', body:{player2Pass:p}}).then(function(d){
     if (d.ok) { alert('娘さんのあいことばを設定しました'); renderDash(); }
+    else alert(d.error||'エラー');
+  });
+}
+function setPass3(){
+  var p = document.getElementById('newpass3').value.trim();
+  if (!p) return;
+  api('/api/admin/settings', {method:'POST', body:{player3Pass:p}}).then(function(d){
+    if (d.ok) { alert('だいきくんのあいことばを設定しました'); renderDash(); }
     else alert(d.error||'エラー');
   });
 }
@@ -749,10 +792,11 @@ const server = http.createServer(async (req, res) => {
     /* ---- プレイヤー ---- */
     if (req.method === 'POST' && p === '/api/player/login') {
       const body = await readBody(req);
-      if (!data.playerPassHash && !data.player2PassHash) return sendJson(res, 400, { ok: false, error: 'あいことばがまだ設定されていません' });
+      if (!data.playerPassHash && !data.player2PassHash && !data.player3PassHash) return sendJson(res, 400, { ok: false, error: 'あいことばがまだ設定されていません' });
       let who = null;
       if (data.playerPassHash && verifySecret(body.pass || '', data.playerPassHash)) who = 'son';
       else if (data.player2PassHash && verifySecret(body.pass || '', data.player2PassHash)) who = 'daughter';
+      else if (data.player3PassHash && verifySecret(body.pass || '', data.player3PassHash)) who = 'daiki';
       if (!who) return sendJson(res, 401, { ok: false, error: 'あいことばが違います' });
       const t = newToken();
       data.playerTokens.push({ h: sha256(t), who });
@@ -769,7 +813,7 @@ const server = http.createServer(async (req, res) => {
       const ts = testState(P);
       const extraSets = day ? (day.extraSets || []) : [];
       const payload = {
-        ok: true, date,
+        ok: true, date, who: playerWho(req), rival: rivalInfo(playerWho(req), date),
         hasQuestions: !!(day && day.questions && day.questions.length),
         questions: day ? day.questions.map((q) => {
           const a = day.answers ? day.answers[q.id] : null;
@@ -908,7 +952,7 @@ const server = http.createServer(async (req, res) => {
         history: history14(P),
         units: unitStats(P),
         tests,
-        settings: { playerPassSet: !!data.playerPassHash, player2PassSet: !!data.player2PassHash },
+        settings: { playerPassSet: !!data.playerPassHash, player2PassSet: !!data.player2PassHash, player3PassSet: !!data.player3PassHash },
       });
     }
     if (req.method === 'POST' && p === '/api/admin/settings') {
@@ -922,6 +966,12 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.player2Pass === 'string' && body.player2Pass.length >= 2) {
         data.player2PassHash = hashSecret(body.player2Pass);
         data.playerTokens = (data.playerTokens || []).filter((x) => typeof x === 'string' || x.who !== 'daughter');
+        saveData();
+        return sendJson(res, 200, { ok: true });
+      }
+      if (typeof body.player3Pass === 'string' && body.player3Pass.length >= 2) {
+        data.player3PassHash = hashSecret(body.player3Pass);
+        data.playerTokens = (data.playerTokens || []).filter((x) => typeof x === 'string' || x.who !== 'daiki');
         saveData();
         return sendJson(res, 200, { ok: true });
       }
