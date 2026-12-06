@@ -170,16 +170,24 @@ function rivalInfo(who, date) {
   const me = prof(who), rv = prof(rWho);
   const pack = (P) => { const day = dayOf(P, date); return { score: mainScore(day) || { correct: 0, answered: 0, total: 0 }, done: mainDone(day), streak: calcStreak(P) }; };
   let winsMe = 0, winsRv = 0, draws = 0, totalMe = 0, totalRv = 0;
+  const today = todayStr();
+  const hasQ = (day) => !!(day && day.questions && day.questions.length);
   const dates = new Set([...Object.keys(me.days || {}), ...Object.keys(rv.days || {})]);
   dates.forEach((d) => {
     const md = dayOf(me, d), rd = dayOf(rv, d);
     const ms = mainScore(md), rs = mainScore(rd);
     if (ms) totalMe += ms.correct;
     if (rs) totalRv += rs.correct;
-    if (mainDone(md) && mainDone(rd)) {
+    const mDone = mainDone(md), rDone = mainDone(rd);
+    if (mDone && rDone) {
       if (ms.correct > rs.correct) winsMe++;
       else if (rs.correct > ms.correct) winsRv++;
       else draws++;
+    } else if (d < today && hasQ(md) && hasQ(rd)) {
+      // 過去日で片方だけ実施した日は、実施した方の勝ち（未実施＝負け）として数える。
+      // 両方に問題が出ていた日だけを対戦の対象にし、当日分は両方解き終わるまで確定しない。
+      if (mDone) winsMe++;
+      else if (rDone) winsRv++;
     }
   });
   return { meName: PLAYER_NAMES[who], rvName: PLAYER_NAMES[rWho], me: pack(me), rv: pack(rv), wins: { me: winsMe, rv: winsRv, draws }, totals: { me: totalMe, rv: totalRv } };
